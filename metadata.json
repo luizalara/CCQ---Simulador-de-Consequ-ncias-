@@ -1,0 +1,6 @@
+{
+  "name": "CCQ AI — Simulador de Consequências",
+  "description": "Analise o efeito dominó de decisões e eventos em 3 graus de consequência, com filtragem por área e simulação de contramedidas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

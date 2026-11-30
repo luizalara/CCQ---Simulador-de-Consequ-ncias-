@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  Activity,
   ArrowRight,
   HelpCircle,
   AlertCircle,
@@ -20,6 +21,8 @@ interface HomeScreenProps {
   onSubmit: (text?: string) => void;
   vagueMessage: string | null;
   errorMessage: string | null;
+  monitoredCount: number;
+  onOpenMonitoring: () => void;
 }
 
 // # aqui eu fiz os exemplos prontos para testar rápido e o limite de 5 MB por arquivo
@@ -68,6 +71,8 @@ export function HomeScreen({
   onSubmit,
   vagueMessage,
   errorMessage,
+  monitoredCount,
+  onOpenMonitoring,
 }: HomeScreenProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -178,6 +183,26 @@ export function HomeScreen({
   return (
     <main className="min-h-screen bg-white flex flex-col items-center justify-center px-4 py-12 sm:px-6">
       <div className="w-full max-w-2xl">
+        {/* ## aqui eu fiz a navegação discreta no topo para acessar Meus Acompanhamentos direto da tela inicial */}
+        <div className="flex items-center justify-center gap-6 mb-6 text-sm">
+          <span className="font-semibold text-[#0B1F3A] border-b-2 border-[#EA580C] pb-1 whitespace-nowrap">
+            Simulador
+          </span>
+          <button
+            type="button"
+            onClick={onOpenMonitoring}
+            className="inline-flex items-center gap-1.5 font-medium text-[#334E68] hover:text-[#C2410C] pb-1 border-b-2 border-transparent transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Activity className="w-4 h-4 text-[#EA580C]" aria-hidden="true" />
+            <span>Meus Acompanhamentos</span>
+            {monitoredCount > 0 && (
+              <span className="font-mono text-xs text-[#C2410C] font-semibold tabular-nums">
+                ({monitoredCount})
+              </span>
+            )}
+          </button>
+        </div>
+
         <div className="text-center mb-8">
           <h1
             className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[#0B1F3A] mb-3"

@@ -72,3 +72,61 @@ export interface SimulationSnapshot {
   acoesAplicadas: AppliedAction[];
   resultado: SimulationResult;
 }
+
+// # aqui eu fiz os tipos da funcionalidade de Acompanhamento Contínuo e Zona Segura
+export type RiskStatus = 'grau_3' | 'grau_2' | 'grau_1' | 'zona_segura';
+export type TimeframeOption = '3 meses' | '6 meses' | '1 ano';
+
+// ## aqui eu fiz a estrutura de cada etapa prática do Plano de Ação Inicial
+export interface ActionPlanStep {
+  id: string;
+  titulo: string;
+  descricao: string;
+  concluida: boolean;
+}
+
+// ## aqui eu fiz o registro de cada ponto no gráfico e na linha do tempo comentada
+export interface MonitoringUpdateEntry {
+  id: string;
+  ordem: number;
+  rotulo: string;
+  dataIso: string;
+  relatoUsuario: string;
+  pontuacaoRisco: number; // 0 a 100 (0 a 25 = Zona Segura)
+  status: RiskStatus;
+  analiseIa: string;
+}
+
+// ## aqui eu fiz o objeto completo do cenário salvo no localStorage para monitoramento
+export interface MonitoredScenario {
+  id: string;
+  titulo: string;
+  cenarioOriginal: string;
+  cenarioResumo: string;
+  prazoEstimado: TimeframeOption;
+  criadoEm: string;
+  atualizadoEm: string;
+  statusAtual: RiskStatus;
+  pontuacaoAtual: number;
+  planoAcao: ActionPlanStep[];
+  historico: MonitoringUpdateEntry[];
+  parecerFinal: string | null;
+  areasImpactadas: string[];
+}
+
+export interface MonitoringInitResponse {
+  pontuacaoInicial: number;
+  statusInicial: RiskStatus;
+  analiseInicial: string;
+  planoAcao: Array<{
+    titulo: string;
+    descricao: string;
+  }>;
+}
+
+export interface MonitoringUpdateResponse {
+  pontuacaoRisco: number;
+  status: RiskStatus;
+  analiseIa: string;
+  parecerFinal: string | null;
+}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  BookmarkPlus,
   Eye,
   FileSpreadsheet,
   GitBranch,
@@ -18,6 +19,7 @@ interface CascadeBoardProps {
   originalSnapshot: SimulationSnapshot | null;
   cleanMode: boolean;
   onToggleCleanMode: () => void;
+  onSaveForMonitoring: () => void;
   onRemoveAction: (actionId: string) => void;
   onRestoreOriginal: () => void;
   selectedNode: ConsequenceNode | null;
@@ -48,6 +50,7 @@ export function CascadeBoard({
   originalSnapshot,
   cleanMode,
   onToggleCleanMode,
+  onSaveForMonitoring,
   onRemoveAction,
   onRestoreOriginal,
   selectedNode,
@@ -375,14 +378,26 @@ export function CascadeBoard({
               })}
             </div>
 
-            <button
-              type="button"
-              onClick={onToggleCleanMode}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D9E2EC] bg-white text-xs font-semibold text-[#0B1F3A] hover:border-[#EA580C] hover:text-[#C2410C] transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]"
-            >
-              <Eye className="w-3.5 h-3.5 text-[#EA580C]" aria-hidden="true" />
-              <span>Visualização Limpa</span>
-            </button>
+            {/* ## aqui eu fiz o botão para salvar a simulação atual no acompanhamento contínuo */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={onSaveForMonitoring}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C2410C] text-white text-xs font-semibold hover:bg-[#9A3412] transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Salvar para Acompanhamento</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleCleanMode}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D9E2EC] bg-white text-xs font-semibold text-[#0B1F3A] hover:border-[#EA580C] hover:text-[#C2410C] transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]"
+              >
+                <Eye className="w-3.5 h-3.5 text-[#EA580C]" aria-hidden="true" />
+                <span>Visualização Limpa</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

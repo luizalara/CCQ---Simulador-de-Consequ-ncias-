@@ -13,6 +13,9 @@ import type {
   DocumentAttachment,
   ExtractedDocumentMetric,
   ImpactType,
+  MonitoringInitResponse,
+  MonitoringUpdateResponse,
+  RiskStatus,
   SeverityLevel,
   SimulationResult,
 } from './src/types/simulation.ts';
@@ -457,7 +460,9 @@ function buildGeminiContents(prompt: string, attachment: DocumentAttachment | nu
 async function callModelWithRetry(
   contents: { parts: ContentPart[] },
   model: string,
-  maxAttempts = 3
+  maxAttempts = 3,
+  systemInstruction: string = SYSTEM_INSTRUCTION,
+  responseSchema: object = RESPONSE_SCHEMA
 ) {
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -466,9 +471,9 @@ async function callModelWithRetry(
         model,
         contents,
         config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
+          systemInstruction,
           responseMimeType: 'application/json',
-          responseSchema: RESPONSE_SCHEMA,
+          responseSchema,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       });
@@ -486,15 +491,19 @@ async function callModelWithRetry(
 }
 
 // ## aqui eu fiz a troca automática para o modelo de contingência caso o principal esteja sobrecarregado
-async function callGeminiResilient(contents: { parts: ContentPart[] }) {
+async function callGeminiResilient(
+  contents: { parts: ContentPart[] },
+  systemInstruction: string = SYSTEM_INSTRUCTION,
+  responseSchema: object = RESPONSE_SCHEMA
+) {
   try {
-    return await callModelWithRetry(contents, PRIMARY_MODEL, 3);
+    return await callModelWithRetry(contents, PRIMARY_MODEL, 3, systemInstruction, responseSchema);
   } catch (err) {
     if (isTransientError(err)) {
       console.warn(
         `Modelo ${PRIMARY_MODEL} indisponível temporariamente; tentando contingência com ${FALLBACK_MODEL}.`
       );
-      return await callModelWithRetry(contents, FALLBACK_MODEL, 2);
+      return await callModelWithRetry(contents, FALLBACK_MODEL, 2, systemInstruction, responseSchema);
     }
     throw err;
   }
@@ -683,6 +692,286 @@ Simule o NOVO efeito dominó em 3 graus considerando que o cenário original aco
       return res.status(friendly.status).json({
         error: friendly.message,
       });
+    }
+  });
+
+  // # aqui eu fiz o schema e a instrução do módulo de Acompanhamento Contínuo (Plano de Ação + Score de Risco 0..100)
+  const MONITORING_SYSTEM_INSTRUCTION = `Você é o consultor de monitoramento contínuo do "CCQ AI — Simulador de Consequências".
+Sua função é avaliar o nível numérico de risco de um cenário de negócio (de 0 a 100), gerar um Plano de Ação Inicial prático dentro do prazo escolhido e reavaliar o risco continuamente a cada atualização enviada pelo usuário.
+
+ESCALA OBRIGATÓRIA DE RISCO (0 a 100):
+- 71 a 100 -> "grau_3" (Grau 3 - Risco Crítico: ameaça alta ou descontrole evidente)
+- 46 a 70  -> "grau_2" (Grau 2 - Atenção: riscos relevantes ainda ativos)
+- 26 a 45  -> "grau_1" (Grau 1 - Controlado: risco moderado/baixo em trajetória de controle)
+- 0 a 25   -> "zona_segura" (Zona Segura: cenário estabilizado, risco sob controle ou oportunidade consolidada)
+
+REGRAS:
+1. Responda sempre em Português do Brasil claro, direto e executivo.
+2. O status retornado deve corresponder exatamente à faixa da pontuação numérica.
+3. Ao receber atualizações positivas (ex.: aumento de receita, redução de custos, contrato fechado, etapas do plano concluídas), reduza a pontuação de risco proporcionalmente. Ao receber atualizações negativas, aumente ou mantenha o risco com justificativa clara.
+4. Quando a pontuação cair para 25 ou menos ("zona_segura"), preencha "parecerFinal" com um parecer executivo claro resumindo a evolução e a estabilização na Zona Segura.`;
+
+  const MONITORING_INIT_SCHEMA = {
+    type: Type.OBJECT,
+    properties: {
+      pontuacaoInicial: {
+        type: Type.INTEGER,
+        description: 'Pontuação inicial de risco de 0 a 100.',
+      },
+      statusInicial: {
+        type: Type.STRING,
+        enum: ['grau_3', 'grau_2', 'grau_1', 'zona_segura'],
+      },
+      analiseInicial: {
+        type: Type.STRING,
+        description: 'Diagnóstico curto de 1 a 2 frases para o marco Início na linha do tempo.',
+      },
+      planoAcao: {
+        type: Type.ARRAY,
+        description: 'Lista de 3 a 5 etapas práticas ordenadas para reduzir o risco dentro do prazo.',
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            titulo: { type: Type.STRING },
+            descricao: { type: Type.STRING },
+          },
+          required: ['titulo', 'descricao'],
+        },
+      },
+    },
+    required: ['pontuacaoInicial', 'statusInicial', 'analiseInicial', 'planoAcao'],
+  };
+
+  const MONITORING_UPDATE_SCHEMA = {
+    type: Type.OBJECT,
+    properties: {
+      pontuacaoRisco: {
+        type: Type.INTEGER,
+        description: 'Nova pontuação de risco de 0 a 100 após analisar histórico + novo dado.',
+      },
+      status: {
+        type: Type.STRING,
+        enum: ['grau_3', 'grau_2', 'grau_1', 'zona_segura'],
+      },
+      analiseIa: {
+        type: Type.STRING,
+        description: 'Comentário objetivo de 1 a 2 frases explicando o impacto da atualização no risco.',
+      },
+      parecerFinal: {
+        type: Type.STRING,
+        nullable: true,
+        description:
+          'Parecer final de conclusão quando o cenário atingir a Zona Segura (pontuação <= 25); caso contrário, null.',
+      },
+    },
+    required: ['pontuacaoRisco', 'status', 'analiseIa', 'parecerFinal'],
+  };
+
+  function scoreToRiskStatus(score: number): RiskStatus {
+    if (score <= 25) return 'zona_segura';
+    if (score <= 45) return 'grau_1';
+    if (score <= 70) return 'grau_2';
+    return 'grau_3';
+  }
+
+  // ## aqui eu fiz a rota que inicializa o acompanhamento gerando a nota de risco inicial e o Plano de Ação
+  app.post('/api/monitoring/init', async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        return res.status(500).json({
+          error: 'A chave de API do Gemini não está configurada no servidor.',
+        });
+      }
+
+      const titulo = typeof req.body?.titulo === 'string' ? req.body.titulo.trim().slice(0, 200) : '';
+      const cenarioResumo =
+        typeof req.body?.cenarioResumo === 'string' ? req.body.cenarioResumo.trim().slice(0, 800) : '';
+      const prazoEstimado =
+        typeof req.body?.prazoEstimado === 'string' ? req.body.prazoEstimado.trim().slice(0, 40) : '6 meses';
+
+      if (!titulo && !cenarioResumo) {
+        return res.status(400).json({ error: 'Cenário inválido para iniciar acompanhamento.' });
+      }
+
+      const rawNos = Array.isArray(req.body?.nos) ? req.body.nos.slice(0, 12) : [];
+      const nosTexto = rawNos
+        .map((n: Partial<ConsequenceNode>) => {
+          const g = Number(n?.grau) || 1;
+          const area = String(n?.area || '').slice(0, 40);
+          const tit = String(n?.titulo || '').slice(0, 140);
+          const imp = String(n?.impacto || '').slice(0, 20);
+          const sev = String(n?.severidade || '').slice(0, 20);
+          const acao = String(n?.acao_recomendada || '').slice(0, 240);
+          return `- Grau ${g} | ${area} | ${tit} (${imp}, severidade ${sev}) -> Ação sugerida: ${acao}`;
+        })
+        .join('\n');
+
+      const rawActions = Array.isArray(req.body?.acoesAplicadas) ? req.body.acoesAplicadas.slice(0, 8) : [];
+      const acoesTexto =
+        rawActions.length > 0
+          ? rawActions
+              .map((a: Partial<AppliedAction>, i: number) => `${i + 1}. ${String(a?.acao || '').slice(0, 300)}`)
+              .join('\n')
+          : 'Nenhuma contramedida aplicada ainda.';
+
+      const prompt = `Cenário monitorado: "${titulo || cenarioResumo}"
+Resumo da simulação: "${cenarioResumo}"
+Prazo estimado definido pelo usuário: ${prazoEstimado}
+
+Consequências mapeadas na simulação:
+${nosTexto || 'Não detalhado.'}
+
+Contramedidas já aplicadas:
+${acoesTexto}
+
+Calcule a pontuação inicial de risco (0 a 100), defina o status correspondente, escreva um diagnóstico inicial curto para o marco "Início" e gere um Plano de Ação Inicial com 4 etapas práticas compatíveis com o prazo de ${prazoEstimado}.`;
+
+      const response = await callGeminiResilient(
+        { parts: [{ text: prompt }] },
+        MONITORING_SYSTEM_INSTRUCTION,
+        MONITORING_INIT_SCHEMA
+      );
+
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        throw new Error('Resposta vazia ao gerar plano de ação.');
+      }
+
+      const parsed = JSON.parse(rawText) as MonitoringInitResponse;
+      const clampedScore = Math.max(0, Math.min(100, Math.round(Number(parsed.pontuacaoInicial) || 65)));
+      const normalizedStatus = scoreToRiskStatus(clampedScore);
+
+      const planoAcao = (Array.isArray(parsed.planoAcao) ? parsed.planoAcao : [])
+        .map((step) => ({
+          titulo: String(step?.titulo || '').trim().slice(0, 120),
+          descricao: String(step?.descricao || '').trim().slice(0, 400),
+        }))
+        .filter((step) => step.titulo && step.descricao)
+        .slice(0, 6);
+
+      return res.json({
+        pontuacaoInicial: clampedScore,
+        statusInicial: normalizedStatus,
+        analiseInicial:
+          String(parsed.analiseInicial || '').trim() ||
+          'Ponto de partida registrado com base nos riscos identificados na simulação.',
+        planoAcao:
+          planoAcao.length > 0
+            ? planoAcao
+            : [
+                {
+                  titulo: 'Revisar indicadores financeiros prioritários',
+                  descricao: 'Acompanhar semanalmente receita, margem e fluxo de caixa ligados à decisão.',
+                },
+              ],
+      } satisfies MonitoringInitResponse);
+    } catch (err: unknown) {
+      console.error('Erro ao inicializar acompanhamento:', err);
+      const friendly = formatFriendlyApiError(err);
+      return res.status(friendly.status).json({ error: friendly.message });
+    }
+  });
+
+  // ## aqui eu fiz a rota que analisa cada novo check-in do usuário e recalcula o risco para o gráfico
+  app.post('/api/monitoring/update', async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        return res.status(500).json({
+          error: 'A chave de API do Gemini não está configurada no servidor.',
+        });
+      }
+
+      const titulo = typeof req.body?.titulo === 'string' ? req.body.titulo.trim().slice(0, 200) : '';
+      const cenarioResumo =
+        typeof req.body?.cenarioResumo === 'string' ? req.body.cenarioResumo.trim().slice(0, 800) : '';
+      const prazoEstimado =
+        typeof req.body?.prazoEstimado === 'string' ? req.body.prazoEstimado.trim().slice(0, 40) : '6 meses';
+      const novaAtualizacao =
+        typeof req.body?.novaAtualizacao === 'string' ? req.body.novaAtualizacao.trim() : '';
+
+      if (!novaAtualizacao || novaAtualizacao.length < 3) {
+        return res.status(400).json({
+          error: 'Descreva a atualização ou novo dado antes de enviar o check-in.',
+        });
+      }
+
+      if (novaAtualizacao.length > 1000) {
+        return res.status(400).json({
+          error: 'A atualização excede o limite de 1000 caracteres.',
+        });
+      }
+
+      const rawHistorico = Array.isArray(req.body?.historico) ? req.body.historico.slice(-20) : [];
+      const historicoTexto = rawHistorico
+        .map((h: { rotulo?: string; pontuacaoRisco?: number; relatoUsuario?: string; analiseIa?: string }) => {
+          return `- ${String(h?.rotulo || 'Marco').slice(0, 50)} (Risco ${Number(h?.pontuacaoRisco) || 0}/100): Relato="${String(h?.relatoUsuario || '').slice(0, 300)}" | Análise="${String(h?.analiseIa || '').slice(0, 300)}"`;
+        })
+        .join('\n');
+
+      const rawPlano = Array.isArray(req.body?.planoAcao) ? req.body.planoAcao.slice(0, 10) : [];
+      const planoTexto = rawPlano
+        .map((p: { titulo?: string; concluida?: boolean }) => {
+          return `- [${p?.concluida ? 'CONCLUÍDA' : 'PENDENTE'}] ${String(p?.titulo || '').slice(0, 120)}`;
+        })
+        .join('\n');
+
+      const prompt = `Cenário acompanhado: "${titulo}"
+Resumo base: "${cenarioResumo}"
+Prazo estimado: ${prazoEstimado}
+
+Progresso do Plano de Ação:
+${planoTexto || 'Sem etapas listadas.'}
+
+Histórico completo até agora:
+${historicoTexto || 'Apenas início registrado.'}
+
+NOVA ATUALIZAÇÃO ENVIADA PELO USUÁRIO:
+"${novaAtualizacao}"
+
+Com base em TODO o histórico acima, no progresso do plano de ação e neste novo dado:
+1. Calcule a nova pontuação de risco (0 a 100).
+2. Defina o status correspondente (<= 25 é "zona_segura").
+3. Escreva um comentário direto explicando a evolução do risco.
+4. Se a nova pontuação for <= 25 ("zona_segura"), gere o "parecerFinal" celebrando/consolidando o encerramento seguro do cenário; caso contrário, retorne parecerFinal como null.`;
+
+      const response = await callGeminiResilient(
+        { parts: [{ text: prompt }] },
+        MONITORING_SYSTEM_INSTRUCTION,
+        MONITORING_UPDATE_SCHEMA
+      );
+
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        throw new Error('Resposta vazia ao reavaliar risco.');
+      }
+
+      const parsed = JSON.parse(rawText) as MonitoringUpdateResponse;
+      const clampedScore = Math.max(0, Math.min(100, Math.round(Number(parsed.pontuacaoRisco) ?? 50)));
+      const normalizedStatus = scoreToRiskStatus(clampedScore);
+
+      let parecerFinal: string | null = null;
+      if (normalizedStatus === 'zona_segura') {
+        const rawParecer =
+          typeof parsed.parecerFinal === 'string' && parsed.parecerFinal.trim().toLowerCase() !== 'null'
+            ? parsed.parecerFinal.trim()
+            : '';
+        parecerFinal =
+          rawParecer ||
+          'O cenário atingiu a Zona Segura com risco controlado. Continue acompanhando periodicamente os indicadores-chave para manter a estabilidade.';
+      }
+
+      return res.json({
+        pontuacaoRisco: clampedScore,
+        status: normalizedStatus,
+        analiseIa:
+          String(parsed.analiseIa || '').trim() ||
+          'Atualização registrada e índice de risco recalculado com base no novo cenário.',
+        parecerFinal,
+      } satisfies MonitoringUpdateResponse);
+    } catch (err: unknown) {
+      console.error('Erro ao atualizar acompanhamento:', err);
+      const friendly = formatFriendlyApiError(err);
+      return res.status(friendly.status).json({ error: friendly.message });
     }
   });
 
